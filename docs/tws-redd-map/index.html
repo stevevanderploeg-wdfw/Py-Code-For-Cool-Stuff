@@ -35,6 +35,7 @@
   .wk { padding-left:22px; }
   .rc { padding-left:60px; font-size:12.5px; }
   .rc i { color:var(--mut); font-style:normal; }
+  .rc .spd { flex:none; font-size:11px; letter-spacing:-2px; margin-right:2px; }
   .rc.sel { background:var(--sel); box-shadow:inset 3px 0 0 #f0b400; }
   .wk.vis .lbl { font-weight:600; }
   .kids[hidden] { display:none; }
@@ -51,7 +52,8 @@
   #detail .dbody { overflow:auto; }
   table.rd { border-collapse:collapse; width:100%; font-size:12px; }
   table.rd th { position:sticky; top:0; background:#f6f8fa; text-align:left; padding:3px 6px; border-bottom:1px solid var(--line); }
-  table.rd td { padding:3px 6px; border-bottom:1px solid #f0f2f4; }
+  table.rd td { padding:3px 6px; border-bottom:1px solid #f0f2f4; white-space:nowrap; }
+  #detail.wide { width:430px; }
   table.rd tr.r { cursor:pointer; } table.rd tr.r:hover { background:#fff8d6; }
   .far { color:#b42318; font-weight:600; }
   .pop h4 { margin:0 0 4px; font-size:14px; } .pop table { border-collapse:collapse; } .pop td { padding:1px 8px 1px 0; vertical-align:top; } .pop td:first-child { color:var(--mut); }
@@ -102,8 +104,13 @@
 (function () {
 'use strict';
 const D = JSON.parse(document.getElementById('data').textContent);
-const SPECIES = D.species;
-const COLOR = { 'Chinook salmon':'#e67e22', 'Coho salmon':'#4169e1', 'Chum salmon':'#59a94e', 'Steelhead':'#37a9aa', 'Pacific lamprey':'#894ea0' };
+const ALL = D.species.length;                       // pseudo-species index for the "All species" TOC group
+const SPECIES = D.species.concat(['All species']);
+const COLOR = { 'Chinook salmon':'#e67e22', 'Coho salmon':'#4169e1', 'Chum salmon':'#59a94e', 'Steelhead':'#37a9aa', 'Pacific lamprey':'#894ea0', 'All species':'#37474f' };
+const REAL_SP = D.species.map((_, i) => i);
+const ALL_SP = REAL_SP.concat([ALL]);
+const spColor = (sp) => COLOR[SPECIES[sp]];
+const allSwatch = () => 'conic-gradient(' + REAL_SP.map((s, i) => spColor(s) + ' ' + (i * 100 / REAL_SP.length) + '% ' + ((i + 1) * 100 / REAL_SP.length) + '%').join(',') + ')';
 const STATUS = D.status;
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const FAR_M = 500;
@@ -122,11 +129,13 @@ function weekRange(wk) {
 const recs = D.redds.map((a) => ({ sp:a[0], reach:a[1], date:a[2], wk:a[3], st:a[4], name:a[5], lat:a[6], lon:a[7], cnt:a[8], live:a[9], off:a[10], m:null }));
 const byWeek = new Map();
 for (const r of recs) {
-  const k = r.sp + '|' + r.wk;
-  let w = byWeek.get(k);
-  if (!w) { w = { key:k, sp:r.sp, wk:r.wk, recs:[], reaches:new Map() }; byWeek.set(k, w); }
-  w.recs.push(r);
-  let a = w.reaches.get(r.reach); if (!a) { a = []; w.reaches.set(r.reach, a); } a.push(r);
+  for (const sp of [r.sp, ALL]) {
+    const k = sp + '|' + r.wk;
+    let w = byWeek.get(k);
+    if (!w) { w = { key:k, sp:sp, wk:r.wk, recs:[], reaches:new Map() }; byWeek.set(k, w); }
+    w.recs.push(r);
+    let a = w.reaches.get(r.reach); if (!a) { a = []; w.reaches.set(r.reach, a); } a.push(r);
+  }
 }
 const spWeeks = SPECIES.map(() => []);
 for (const w of byWeek.values()) spWeeks[w.sp].push(w);
@@ -196,25 +205,26 @@ function visibleReachInfo() {
     const w = byWeek.get(key);
     for (const [rid, arr] of w.reaches) {
       let e = info.get(rid); if (!e) { e = { sps:new Set(), combos:[] }; info.set(rid, e); }
-      e.sps.add(w.sp); e.combos.push({ sp:w.sp, wk:w.wk, recs:arr });
+      if (w.sp === ALL) arr.forEach((r) => e.sps.add(r.sp)); else e.sps.add(w.sp);
+      e.combos.push({ sp:w.sp, wk:w.wk, recs:arr });
     }
   }
   return info;
 }
 const isSel = (sp, wk, reach) => selected && selected.sp === sp && selected.wk === wk && selected.reach === reach;
+// A record is highlighted when it is on the selected reach & week (any species if "All species" is selected)
+const recSel = (r) => selected && r.wk === selected.wk && r.reach === selected.reach && (selected.sp === ALL || r.sp === selected.sp);
 
 function redraw() {
   content.clearLayers();
   const info = visibleReachInfo();
-  const hi = [], dim = [], normal = [];
+  const hi = [], dim = [], normal = [], seen = new Set();
   for (const key of visible) {
-    const w = byWeek.get(key);
-    for (const [rid, arr] of w.reaches) {
-      const s = isSel(w.sp, w.wk, rid);
-      for (const r of arr) {
-        if (!statusOn[r.st]) continue;
-        if (s) hi.push(r); else if (selected) { if (!hideOthers) dim.push(r); } else normal.push(r);
-      }
+    for (const r of byWeek.get(key).recs) {
+      if (seen.has(r)) continue;
+      seen.add(r);
+      if (!statusOn[r.st]) continue;
+      if (recSel(r)) hi.push(r); else if (selected) { if (!hideOthers) dim.push(r); } else normal.push(r);
     }
   }
   const selRid = selected ? selected.reach : null;
@@ -266,8 +276,8 @@ function reachClick(rid, latlng) {
   const el = document.createElement('div'); el.className = 'pop';
   let h = '<h4>' + esc(rName(rid)) + '</h4><div>' + esc(rDesc(rid)) + '</div><div style="margin-top:4px;color:#656d76">Choose a species &amp; week to highlight:</div>';
   const bySp = {}; e.combos.forEach((c) => (bySp[c.sp] = bySp[c.sp] || []).push(c));
-  Object.keys(bySp).sort((a, b) => a - b).forEach((sp) => {
-    h += '<div class="grp" style="color:' + COLOR[SPECIES[sp]] + '">' + esc(SPECIES[sp]) + '</div>';
+  Object.keys(bySp).sort((a, b) => (+a === ALL ? -1 : +b === ALL ? 1 : a - b)).forEach((sp) => {
+    h += '<div class="grp" style="color:' + spColor(sp) + '">' + esc(SPECIES[sp]) + '</div>';
     bySp[sp].sort((a, b) => a.wk - b.wk).forEach((c) => {
       h += '<div class="pl"><span>Wk ' + c.wk + ' · ' + weekRange(c.wk) + ' — ' + c.recs.length + ' records</span><button data-sp="' + c.sp + '" data-wk="' + c.wk + '">Highlight</button></div>';
     });
@@ -288,11 +298,13 @@ function reddPopup(r, latlng) {
     + '<tr><td>GPS</td><td>' + r.lat + ', ' + r.lon + '</td></tr>'
     + (r.off >= 0 ? '<tr><td>From reach line</td><td' + (far ? ' class="far"' : '') + '>' + fmt(r.off) + ' m' + (far ? ' ⚠' : '') + '</td></tr>' : '')
     + '</table>';
-  if (!isSel(r.sp, r.wk, r.reach)) {
-    const b = document.createElement('button'); b.textContent = 'Highlight this reach & week';
-    b.onclick = () => { map.closePopup(); select(r.sp, r.wk, r.reach, { noZoom:true }); };
+  const addBtn = (label, sp) => {
+    const b = document.createElement('button'); b.textContent = label; b.style.marginRight = '6px';
+    b.onclick = () => { map.closePopup(); select(sp, r.wk, r.reach, { noZoom:true }); };
     el.appendChild(b);
-  }
+  };
+  if (!isSel(r.sp, r.wk, r.reach)) addBtn('Highlight this reach & week', r.sp);
+  if (!isSel(ALL, r.wk, r.reach)) addBtn('Highlight all species', ALL);
   L.popup().setLatLng(latlng).setContent(el).openOn(map);
 }
 
@@ -330,15 +342,20 @@ function zoomVisible() {
 function renderDetail() {
   const box = $('#detail');
   if (!selected) { box.classList.remove('on'); return; }
-  const rs = selRecs().slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.name < b.name ? -1 : 1)));
+  const isAll = selected.sp === ALL;
+  box.classList.toggle('wide', isAll);
+  const rs = selRecs().slice().sort((a, b) => (isAll && a.sp !== b.sp ? a.sp - b.sp : 0) || (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.name < b.name ? -1 : 1)));
   const cnt = { 1:0, 2:0, 3:0, 4:0 }; rs.forEach((r) => cnt[r.st]++);
   const farN = rs.filter((r) => r.off > FAR_M).length;
-  $('#dtitle').innerHTML = '<span style="color:' + COLOR[SPECIES[selected.sp]] + '">●</span> ' + esc(SPECIES[selected.sp]) + ' · Wk ' + selected.wk + ' (' + weekRange(selected.wk) + ')'
+  const bySp = REAL_SP.map((s) => [s, rs.filter((r) => r.sp === s).length]).filter((x) => x[1]);
+  const dot = isAll ? '<span class="sw" style="display:inline-block;vertical-align:-1px;background:' + allSwatch() + '"></span>' : '<span style="color:' + spColor(selected.sp) + '">●</span>';
+  $('#dtitle').innerHTML = dot + ' ' + esc(SPECIES[selected.sp]) + ' · Wk ' + selected.wk + ' (' + weekRange(selected.wk) + ')'
     + '<small>' + esc(rLabel(selected.reach)) + '</small>'
+    + (isAll ? '<small>' + bySp.map((x) => '<span style="color:' + spColor(x[0]) + '">●</span> ' + esc(SPECIES[x[0]]) + ' ' + x[1]).join(' · ') + '</small>' : '')
     + '<small>' + rs.length + (rs.length === 1 ? ' record: ' : ' records: ') + cnt[1] + ' new · ' + cnt[2] + ' still visible · ' + cnt[3] + ' not visible · ' + cnt[4] + ' not observed'
     + (farN ? ' · <span class="far">' + farN + ' &gt; ' + FAR_M + ' m from reach line</span>' : '') + '</small>';
-  let h = '<table class="rd"><thead><tr><th>Redd</th><th>Date</th><th>Status</th><th>Off-reach</th></tr></thead><tbody>';
-  rs.forEach((r, i) => { h += '<tr class="r" data-i="' + i + '"><td>' + esc(r.name) + '</td><td>' + r.date.slice(5) + '</td><td>' + esc(STATUS[r.st]) + '</td><td' + (r.off > FAR_M ? ' class="far"' : '') + '>' + (r.off >= 0 ? fmt(r.off) + ' m' : '–') + '</td></tr>'; });
+  let h = '<table class="rd"><thead><tr><th>Redd</th>' + (isAll ? '<th>Species</th>' : '') + '<th>Date</th><th>Status</th><th>Off-reach</th></tr></thead><tbody>';
+  rs.forEach((r, i) => { h += '<tr class="r" data-i="' + i + '"><td>' + esc(r.name) + '</td>' + (isAll ? '<td><span style="color:' + spColor(r.sp) + '">●</span> ' + esc(SPECIES[r.sp]) + '</td>' : '') + '<td>' + r.date.slice(5) + '</td><td>' + esc(STATUS[r.st]) + '</td><td' + (r.off > FAR_M ? ' class="far"' : '') + '>' + (r.off >= 0 ? fmt(r.off) + ' m' : '–') + '</td></tr>'; });
   $('#dbody').innerHTML = h + '</tbody></table>';
   $('#dbody').onclick = (ev) => {
     const tr = ev.target.closest('tr.r'); if (!tr) return;
@@ -355,10 +372,16 @@ function buildReachRows(w, container) {
   container.innerHTML = '';
   const list = [...w.reaches.entries()].sort((a, b) => rName(a[0]).localeCompare(rName(b[0])) || ((RI[b[0]] && RI[b[0]].u) || 0) - ((RI[a[0]] && RI[a[0]].u) || 0));
   for (const [rid, arr] of list) {
-    const row = el('div', 'row rc', '<span class="lbl"><b>' + esc(rName(rid)) + '</b> <i>' + esc(rDesc(rid)) + '</i></span><span class="cnt">' + arr.length + '</span>');
+    let dots = '', spTip = '';
+    if (w.sp === ALL) {
+      const sps = REAL_SP.filter((s) => arr.some((r) => r.sp === s));
+      dots = '<span class="spd">' + sps.map((s) => '<span style="color:' + spColor(s) + '">●</span>').join('') + '</span>';
+      spTip = ' · ' + sps.map((s) => SPECIES[s] + ' ' + arr.filter((r) => r.sp === s).length).join(', ');
+    }
+    const row = el('div', 'row rc', '<span class="lbl"><b>' + esc(rName(rid)) + '</b> <i>' + esc(rDesc(rid)) + '</i></span>' + dots + '<span class="cnt">' + arr.length + '</span>');
     row.dataset.key = w.sp + '|' + w.wk + '|' + rid;
     row.dataset.s = (rName(rid) + ' ' + rDesc(rid) + ' ' + ((RI[rid] && RI[rid].c) || '')).toLowerCase();
-    row.title = rLabel(rid) + ' · reach ' + rid + ' · click to highlight this reach and its redds for the week';
+    row.title = rLabel(rid) + ' · reach ' + rid + spTip + ' · click to highlight this reach and its redds for the week';
     row.addEventListener('click', () => select(w.sp, w.wk, rid));
     container.appendChild(row);
   }
@@ -366,10 +389,14 @@ function buildReachRows(w, container) {
 }
 function buildTOC() {
   toc.innerHTML = '';
-  SPECIES.forEach((name, sp) => {
+  [ALL].concat(REAL_SP).forEach((sp) => {
+    const name = SPECIES[sp];
     if (!spWeeks[sp].length) return;
     const wrap = el('div', 'spwrap');
-    const head = el('div', 'row sp', '<span class="tw"></span><input type="checkbox" data-sp="' + sp + '"><span class="sw" style="background:' + COLOR[name] + '"></span><span class="lbl">' + esc(name) + '</span><span class="cnt">' + fmt(spTotal[sp]) + '</span>');
+    const swatch = sp === ALL ? allSwatch() : COLOR[name];
+    const hint = sp === ALL ? 'Check/uncheck all weeks of every species together · Ctrl+click: apply to all species' : 'Check/uncheck this species · Ctrl+click: apply to all species';
+    const head = el('div', 'row sp', '<span class="tw"></span><input type="checkbox" data-sp="' + sp + '" title="' + hint + '"><span class="sw" style="background:' + swatch + '"></span><span class="lbl">' + esc(name) + '</span><span class="cnt">' + fmt(spTotal[sp]) + '</span>');
+    if (sp === ALL) head.title = 'Combined view: pick a week & reach to highlight the redds of every species on it';
     head.dataset.k = 'sp' + sp;
     const kids = el('div', 'kids'); kids.hidden = !expanded.has('sp' + sp);
     const weeks = newestFirst ? spWeeks[sp].slice().reverse() : spWeeks[sp];
@@ -388,19 +415,36 @@ function buildTOC() {
 function paintTW() {
   toc.querySelectorAll('.row.sp, .row.wk').forEach((r) => { r.querySelector('.tw').textContent = expanded.has(r.dataset.k) ? '▼' : '▶'; });
 }
+function setExpanded(row, on) {
+  const k = row.dataset.k, kids = row.nextElementSibling;
+  if (on) expanded.add(k); else expanded.delete(k);
+  kids.hidden = !on;
+  if (on && row.classList.contains('wk') && !kids.dataset.built) buildReachRows(byWeek.get(k), kids);
+}
+// Rows at the same level: Ctrl/Cmd = same parent; Ctrl+Shift = the whole tier (all species' weeks)
+function levelRows(row, whole) {
+  const sel = row.classList.contains('sp') ? '.row.sp' : '.row.wk';
+  const scope = (whole || row.classList.contains('sp')) ? toc : row.closest('.spwrap');
+  return [...scope.querySelectorAll(sel)];
+}
+// Species groups affected by a Ctrl+click: checking skips the combined "All species" group (it would just redraw the same redds); unchecking clears everything
+const peerSpecies = (sp, on) => (on ? (sp === ALL ? [ALL] : REAL_SP) : ALL_SP);
 toc.addEventListener('click', (ev) => {
-  const t = ev.target;
+  const t = ev.target, multi = ev.ctrlKey || ev.metaKey;
   if (t.matches('input[type=checkbox]')) {
-    if (t.dataset.sp != null) { const sp = +t.dataset.sp; spWeeks[sp].forEach((w) => setWeek(w.key, t.checked, true)); }
-    else setWeek(t.dataset.w, t.checked, true);
-    afterToggle(t.checked); return;
+    const on = t.checked;
+    const own = t.dataset.sp != null ? +t.dataset.sp : byWeek.get(t.dataset.w).sp;
+    if (t.dataset.sp != null) {
+      (multi ? peerSpecies(own, on) : [own]).forEach((sp) => spWeeks[sp].forEach((w) => setWeek(w.key, on, true)));
+    } else if (multi) {
+      (ev.shiftKey ? peerSpecies(own, on) : [own]).forEach((sp) => spWeeks[sp].forEach((w) => setWeek(w.key, on, true)));
+    } else setWeek(t.dataset.w, on, true);
+    afterToggle(on); return;
   }
   const row = t.closest('.row.sp, .row.wk');
   if (!row) return;
-  const k = row.dataset.k, kids = row.nextElementSibling;
-  if (expanded.has(k)) expanded.delete(k); else expanded.add(k);
-  kids.hidden = !expanded.has(k);
-  if (!kids.hidden && row.classList.contains('wk') && !kids.dataset.built) buildReachRows(byWeek.get(k), kids);
+  const on = !expanded.has(row.dataset.k);
+  (multi ? levelRows(row, ev.shiftKey) : [row]).forEach((r) => setExpanded(r, on));
   paintTW(); syncTOC();
 });
 function setWeek(key, on, batch) {
@@ -476,6 +520,8 @@ $('#ry').textContent = D.returnYear;
 const total = recs.length;
 $('#notes').innerHTML =
   '<p><b>How to use:</b> check a <b>week</b> to map its reaches (lines) and redds (dots). Expand a week and click a <b>reach</b> – in the list or on the map – to highlight that reach and the redds recorded on it that week; everything else is dimmed. Esc clears. The URL hash is a shareable link to the current selection.</p>'
+  + '<p><b>All species:</b> the first group combines every species. Check one of its weeks and click a reach to highlight the redds of <i>all</i> species on that reach and week; the panel lists each redd with its species. Clicking a redd on the map also offers “Highlight all species”.</p>'
+  + '<p><b>Shortcuts:</b> <b>Ctrl+click</b> a checkbox to apply it to every week of that species (or, on a species, to every species). <b>Ctrl+click</b> a row’s ▶/▼ to expand or collapse every row at that level. Add <b>Shift</b> to a week to cover all species’ weeks.</p>'
   + '<p><b>Records:</b> each dot is one redd <i>observation</i> on a survey date (New → Still Visible → Not Visible), so the same redd can appear in more than one week. Weeks are ISO weeks (Mon–Sun).</p>'
   + '<p><b>Locations:</b> raw GPS waypoints (no corrected coordinates exist yet for ' + D.returnYear + '). “Off-reach” is the distance from the point to the reach polyline in tws.reach; values &gt; ' + FAR_M + ' m are flagged ⚠ and usually indicate a GPS, header-reach, or reach-geometry problem to review. Dashed reaches have no polyline in tws.reach and are drawn as straight lines between reach end points.</p>'
   + '<p><b>Source:</b> TWS tws.vw_vp_gis_redds + tws.reach, return year ' + D.returnYear + '. ' + fmt(total) + ' mappable records. Built ' + esc(D.generated) + '. Provisional data.</p>';
@@ -488,10 +534,10 @@ $('#notes').innerHTML =
   }
   const lastDate = recs.reduce((m, r) => (r.date > m ? r.date : m), '');
   const latestWk = recs.find((r) => r.date === lastDate).wk;
-  for (let s = 0; s < SPECIES.length; s++) if (byWeek.has(s + '|' + latestWk)) { visible.add(s + '|' + latestWk); expanded.add('sp' + s); expanded.add(s + '|' + latestWk); }
+  for (const s of REAL_SP) if (byWeek.has(s + '|' + latestWk)) { visible.add(s + '|' + latestWk); expanded.add('sp' + s); expanded.add(s + '|' + latestWk); }
   buildTOC(); redraw(); zoomVisible(); drawnOnce = true;
 })();
-window._tws = { map: map, lineCache: lineCache, select: select };
+window._tws = { map: map, lineCache: lineCache, select: select, content: content, recSel: recSel, visible: visible };
 })();
 </script>
 </body>
