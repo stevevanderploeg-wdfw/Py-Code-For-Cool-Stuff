@@ -69,7 +69,15 @@
   .pop button { margin-top:4px; } .pop .grp { margin:6px 0 2px; font-weight:600; }
   .pop .pl { display:flex; gap:8px; align-items:center; justify-content:space-between; margin:2px 0; }
   .leaflet-tooltip { font-size:12px; }
-  @media (max-width:760px) { #app { flex-direction:column-reverse; } #side { width:100%; height:46%; min-width:0; } #detail { width:calc(100% - 20px); } }
+  #inset { position:absolute; right:10px; bottom:58px; width:220px; z-index:900; background:rgba(255,255,255,.97); border:1px solid #9aa4ae; border-radius:8px; box-shadow:0 2px 10px rgba(0,0,0,.3); overflow:hidden; }
+  #inset .ih { display:flex; align-items:center; gap:6px; padding:3px 4px 3px 8px; background:var(--bg); border-bottom:1px solid var(--line); font-size:12px; }
+  #inset .ih .t { flex:1; min-width:0; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #inset .ih .t small { font-weight:400; color:var(--mut); }
+  #inset .ih button { flex:none; width:22px; padding:0; line-height:18px; }
+  #insetMap { width:100%; height:165px; background:#e6eaee; }
+  #inset.off { width:auto; max-width:220px; } #inset.off #insetMap { display:none; } #inset.off .ih { border-bottom:0; }
+  #inset .leaflet-control-attribution { font-size:9px; }
+  @media (max-width:760px) { #app { flex-direction:column-reverse; } #side { width:100%; height:46%; min-width:0; } #detail { width:calc(100% - 20px); } #inset { right:auto; left:10px; bottom:auto; top:84px; width:150px; } #insetMap { height:112px; } }
 </style>
 </head>
 <body>
@@ -99,6 +107,10 @@
   </aside>
   <div id="mapwrap">
   <div id="map"></div>
+  <div id="inset" role="region" aria-label="Locator map: southwest Washington">
+    <div class="ih"><div class="t" id="insetTitle">SW Washington</div><button id="insetToggle" type="button" aria-expanded="true" aria-controls="insetMap" aria-label="Hide locator map" title="Hide locator map">−</button></div>
+    <div id="insetMap"></div>
+  </div>
   <div id="detail">
     <div class="dh"><div class="t" id="dtitle"></div><button id="dclose" title="Clear selection (Esc)">✕ Clear</button></div>
     <div class="dopts"><label><input type="checkbox" id="hideOthers"> Hide everything else</label></div>
@@ -176,6 +188,44 @@ L.control.scale({ position:'bottomright' }).addTo(map);
 const cv = L.canvas({ padding:0.5, tolerance:6 });
 const content = L.featureGroup().addTo(map);
 const tip = L.tooltip({ direction:'top', offset:[0, -4] });
+
+/* ---------- locator inset ---------- */
+// Fixed southwest Washington frame (covers every redd, reach and side channel); the box mirrors the main map's visible extent.
+const SW_WA = L.latLngBounds([[45.4, -124.4], [47.2, -121.0]]);
+const INSET_ACC = '#0969da';
+const inset = L.map('insetMap', { zoomControl:false, attributionControl:false, zoomSnap:0, dragging:false, touchZoom:false, scrollWheelZoom:false, doubleClickZoom:false, boxZoom:false, keyboard:false });
+L.control.attribution({ prefix:false }).addTo(inset);
+const insetBox = L.rectangle(map.getBounds(), { color:INSET_ACC, weight:2, opacity:1, fillColor:INSET_ACC, fillOpacity:0.16, interactive:false });
+const insetDot = L.circleMarker(map.getCenter(), { radius:5, color:'#fff', weight:2, opacity:1, fillColor:INSET_ACC, fillOpacity:1, interactive:false });
+const insetOff = () => $('#inset').classList.contains('off');
+function fitInset() { if ($('#insetMap').clientWidth) inset.fitBounds(SW_WA, { animate:false }); }
+function syncInset() {
+  if (insetOff() || !$('#insetMap').clientWidth) return;
+  const b = map.getBounds();
+  insetBox.setBounds(b);
+  const nw = inset.latLngToContainerPoint(b.getNorthWest()), se = inset.latLngToContainerPoint(b.getSouthEast());
+  if (Math.abs(se.x - nw.x) < 12 || Math.abs(se.y - nw.y) < 12) { insetDot.setLatLng(map.getCenter()); if (!inset.hasLayer(insetDot)) insetDot.addTo(inset); }
+  else insetDot.remove();
+  const out = !inset.getBounds().intersects(b);
+  $('#insetTitle').textContent = out ? 'Main map is outside this view' : 'SW Washington';
+  $('#insetTitle').title = out ? 'The main map is currently showing an area outside this southwest Washington locator' : 'Locator: the box shows the main map\u2019s current extent';
+}
+fitInset();
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxZoom:16, attribution:'Tiles &copy; Esri' }).addTo(inset);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom:16 }).addTo(inset);
+insetBox.addTo(inset);
+inset.on('resize', () => { fitInset(); syncInset(); });
+map.on('move zoom moveend zoomend resize', syncInset);
+$('#insetToggle').onclick = () => {
+  const off = $('#inset').classList.toggle('off');
+  const b = $('#insetToggle');
+  b.textContent = off ? '+' : '\u2212';
+  b.setAttribute('aria-expanded', String(!off));
+  b.setAttribute('aria-label', off ? 'Show locator map' : 'Hide locator map');
+  b.title = off ? 'Show locator map' : 'Hide locator map';
+  if (!off) { inset.invalidateSize(false); fitInset(); syncInset(); }
+};
+syncInset();
 
 /* ---------- styling ---------- */
 function redStyle(r, mode) {
@@ -666,6 +716,7 @@ $('#notes').innerHTML =
   + '<p><b>Records:</b> each dot is one redd <i>observation</i> on a survey date (New → Still Visible → Not Visible), so the same redd can appear in more than one week. Weeks are ISO weeks (Mon–Sun).</p>'
   + '<p><b>Locations:</b> raw GPS waypoints (no corrected coordinates exist yet for ' + D.returnYear + '). “Off-reach” is the distance from the point to the reach polyline in the AGOL r5_reaches layer; values &gt; ' + FAR_M + ' m are flagged ⚠ and usually indicate a GPS, header-reach, or reach-geometry problem to review. Dashed reaches have no polyline in the AGOL snapshot and are drawn as straight lines between reach end points.</p>'
   + '<p><b>Additional layer:</b> “Storedahl Side Channels” (' + LAYERS.map((y) => y.chans.length + ' named channels, ' + y.nfeat + ' line features, from ' + esc(y.src)).join('; ') + ') is listed at the bottom of the list. Tick it to show or hide it, ▶ to list the channels (click one to zoom to and highlight it), or <b>zoom</b> to fit the whole layer. Channel names appear on the map when zoomed in.</p>'
+  + '<p><b>Locator map:</b> the small inset in the lower-right corner of the map (upper-left on narrow screens) shows southwest Washington with a box marking the main map’s current extent; it updates as you pan and zoom (a dot appears when the extent is too small to draw). Use the − / + button to hide or show it.</p>'
   + '<p><b>Source:</b> TWS tws.vw_vp_gis_redds (redds) + AGOL r5_reaches FeatureServer (reach geometry and attributes, static snapshot), return year ' + D.returnYear + '. ' + fmt(total) + ' mappable records. Built ' + esc(D.generated) + '. Provisional data.</p>';
 
 (function initState() {
@@ -679,7 +730,7 @@ $('#notes').innerHTML =
   for (const s of REAL_SP) if (byWeek.has(s + '|' + latestWk)) { visible.add(s + '|' + latestWk); expanded.add('sp' + s); expanded.add(s + '|' + latestWk); }
   buildTOC(); redraw(); zoomVisible(); drawnOnce = true;
 })();
-window._tws = { map: map, lineCache: lineCache, select: select, content: content, recSel: recSel, visible: visible, layers: LAYERS };
+window._tws = { map: map, lineCache: lineCache, select: select, content: content, recSel: recSel, visible: visible, layers: LAYERS, inset: { map: inset, box: insetBox, dot: insetDot, bounds: SW_WA, sync: syncInset } };
 })();
 </script>
 </body>
